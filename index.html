@@ -243,7 +243,7 @@
   .mgroup h3 .n { color: var(--muted); font-size: 13px; font-weight: 500; }
   .mcard .tags .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* long material names end in "…" */
   .madd { display: flex; flex-direction: column; gap: 8px; }
-  #mcPick select { width: 100%; }   /* long material names would push the window wider than the phone */
+  #mcPick select, #expPickBox select { width: 100%; }   /* long material names would push the window wider than the phone */
   .madd .tags .pill { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: var(--ink); padding-right: 4px; }
   .madd .tags .pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vars { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
@@ -395,7 +395,7 @@
     #search { flex: 1 1 0; min-width: 0; }   /* Filter, search and More share one row */
     .tspacer { display: none; }
     /* + Add floats bottom right, where a thumb reaches it */
-    #addBtn, #recAdd, #brandAdd, #merchAdd { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 9; border-radius: 999px; padding: 14px 20px; font-size: 15px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); }
+    #addBtn, #recAdd, #brandAdd, #merchAdd, #expAdd { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 9; border-radius: 999px; padding: 14px 20px; font-size: 15px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); }
     .toolbar > button, .toolbar .menu-wrap > button { padding: 8px 12px; }
     .long { display: none; }
     .menu { max-width: calc(100vw - 32px); }
@@ -485,6 +485,7 @@
       <button class="primary recOnly" id="recAdd" hidden>+ Add<span class="long"> recipe</span></button>
       <button class="primary brandOnly" id="brandAdd" hidden>+ Add<span class="long"> line</span></button>
       <button class="primary merchOnly" id="merchAdd" hidden>+ Add<span class="long"> product</span></button>
+      <button class="primary expOnly" id="expAdd" hidden>+ Add<span class="long"> experiment</span></button>
       <input type="file" id="fileIn" accept=".csv,.json,text/csv,application/json" hidden>
     </div>
     <main id="main"></main>
@@ -590,6 +591,19 @@
       <button type="button" class="danger spacer" id="expDel">Delete</button>
       <button type="button" id="expCancel">Cancel</button>
       <button type="submit" class="primary">Save experiment</button>
+    </div>
+  </form>
+</dialog>
+<!-- Experiments tab, + Add: which material was tested? -->
+<dialog id="expPickDlg" class="exp">
+  <form id="expPickForm" class="edit" method="dialog" autocomplete="off">
+    <h2>Log an experiment</h2>
+    <label class="wide">Which material did you test?<span id="expPickBox"></span></label>
+    <p class="wide hint">Tried something that isn’t in the library yet? Add it under Materials first, then log the experiment.</p>
+    <p class="wide error" id="expPickErr" hidden></p>
+    <div class="actions">
+      <button type="button" id="expPickCancel">Cancel</button>
+      <button type="submit" class="primary">Next</button>
     </div>
   </form>
 </dialog>
@@ -803,7 +817,7 @@ function iconEl(name, cls = 'ico') {
   return s;
 }
 /* Filled in by build.py from the top entry of CHANGELOG.md. */
-const APP_VERSION = 'v2.1', APP_DATE = '2026-12-01';
+const APP_VERSION = 'v2.2', APP_DATE = '2026-12-01';
 const TRASH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>';
 const CHEV_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 const PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
@@ -1814,8 +1828,25 @@ function renderExperiments() {
   $('main').replaceChildren(g);
   showEmpty(list.length, items.some(i => i.experiments.length)
     ? 'No experiments match.'
-    : 'No experiments yet. Open a material and click “+ Log experiment” to record what you made and what you learned.');
+    : 'No experiments yet. Tap “+ Add” to record what you made and what you learned.');
 }
+// + Add on the Experiments tab: pick the material, then the usual experiment form opens on top of it
+$('expAdd').onclick = () => {
+  const s = materialSelect('');
+  s.options[0].text = 'Choose a material…';
+  if (filter.cat) { const first = items.find(m => (m.category || 'Uncategorised') === filter.cat); if (first) s.value = first.id; }   // a category picked in the sidebar: start there
+  s.id = 'expPick';
+  $('expPickBox').replaceChildren(s);
+  $('expPickErr').hidden = true;
+  $('expPickDlg').showModal();
+};
+$('expPickCancel').onclick = () => $('expPickDlg').close();
+$('expPickForm').onsubmit = e => {
+  const id = $('expPick').value;
+  if (!matById(id)) { e.preventDefault(); $('expPickErr').textContent = 'Choose the material you tested.'; $('expPickErr').hidden = false; return; }
+  openProfile(id);
+  openExperiment();
+};
 
 function experimentCard(m, e) {
   const c = el('div', 'card');
