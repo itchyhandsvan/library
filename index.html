@@ -720,18 +720,17 @@
   </form>
 </dialog>
 
-<!-- Database (Supabase) -->
+<!-- Database (Firebase) -->
 <dialog id="cloudDlg" class="exp">
   <form id="cloudForm" class="edit" method="dialog" autocomplete="off">
     <h2>Database &amp; backups</h2>
     <p class="wide hint" id="cloudIntro"></p>
     <div class="wide cloudfields" id="cloudConnect">
-      <label>Project URL<input id="sbUrl" type="url" placeholder="https://abcdefgh.supabase.co" spellcheck="false"></label>
-      <label>Publishable key (anon public)<input id="sbKey" spellcheck="false" placeholder="sb_publishable_… or eyJ…"></label>
+      <label>Firebase config<textarea id="fbCfgIn" rows="7" spellcheck="false" placeholder="const firebaseConfig = {&#10;  apiKey: &quot;…&quot;,&#10;  authDomain: &quot;….firebaseapp.com&quot;,&#10;  projectId: &quot;…&quot;,&#10;  …&#10;};"></textarea></label>
     </div>
     <div class="wide cloudfields" id="cloudLogin" hidden>
-      <label>Email<input id="sbEmail" type="email" autocomplete="username"></label>
-      <label>Password<input id="sbPass" type="password" autocomplete="current-password"></label>
+      <label>Email<input id="fbEmail" type="email" autocomplete="username"></label>
+      <label>Password<input id="fbPass" type="password" autocomplete="current-password"></label>
     </div>
     <p class="wide error" id="cloudErr" hidden></p>
     <div class="wide backups">
@@ -754,8 +753,14 @@
 </dialog>
 <div class="toast" id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"
-        integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js"
+        integrity="sha384-aUtWR1iCiOCHS8pn1nKNXMZm3I/eDrV63IXWXgE+mHHqJfYTWYV+jGk0sCXz57+U" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js"
+        integrity="sha384-ZRqyA8Xkw0A6FmVya9A0Werzt9yjKKAp2TCzqVJjHK1O3oyb0z9jMxpkWPVoFtUm" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js"
+        integrity="sha384-jxdN9nS+cvQavyzo/bNcMoHfxvk0kWtPAfPDRq3EQ/wvbCVLNheaVIphKWMD4/g0" crossorigin="anonymous"></script>
+<!-- The Firebase project this build connects to (not a secret: the security rules keep the data private). null = paste it in the app. -->
+<script type="application/json" id="fbBuiltIn">{"apiKey": "AIzaSyBcL8tNtOfOKqt10jzB4B1uFqrMv7b53Mw", "authDomain": "library-2323b.firebaseapp.com", "projectId": "library-2323b", "appId": "1:826312806018:web:fa7eb47a11dcdd6143ee9b"}</script>
 <script type="application/json" id="seed">[]</script>
 <!-- Notes from "Itchyhandsvan Recipes.pdf": added to the library once (see applyImports) -->
 <script type="application/json" id="notesImport">[]</script>
@@ -798,7 +803,7 @@ function iconEl(name, cls = 'ico') {
   return s;
 }
 /* Filled in by build.py from the top entry of CHANGELOG.md. */
-const APP_VERSION = 'v1.13', APP_DATE = '2026-11-18';
+const APP_VERSION = 'v2.1', APP_DATE = '2026-12-01';
 const TRASH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>';
 const CHEV_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 const PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
@@ -1100,16 +1105,28 @@ function applyImport(imp) {
 /* Every change lands in this browser first (works offline), then goes to the database a moment later. */
 function save() { ensureMeta(); saveLocal(); schedulePush(); }
 
-/* ---------- database (Supabase) ----------
-   Table "materials": one row per material, the whole material as JSON in "data".
-   Row Level Security means only the signed-in owner can read or write their rows (see supabase-setup.sql). */
-const SB_CFG = 'itchyhandsvan.supabase';
-const cloud = { client: null, user: null, synced: new Map(), timer: null, busy: false, again: false, state: 'off', lastPull: 0 };
+/* ---------- database (Firebase) ----------
+   Firestore: users/{your account id}/rows/{entry id}, one document per material, recipe, product, brand page and
+   folder list, holding the entry as JSON text. The security rules (see firebase-setup.md) let only the signed-in
+   owner read or write their own rows. */
+const FB_CFG = 'itchyhandsvan.firebase';
+const cloud = { app: null, user: null, synced: new Map(), timer: null, busy: false, again: false, state: 'off', lastPull: 0 };
 const SYNC_LABEL = { off: 'Connect database', signin: 'Sign in to database', loading: 'Loading…', saving: 'Saving…', saved: 'Saved', offline: 'Offline · not saved yet', error: 'Sync problem' };
 // phones: shorter words so the button fits beside the title
 const SYNC_SHORT = { off: 'Connect', signin: 'Sign in', offline: 'Offline', error: 'Error' };
 const narrow = matchMedia('(max-width: 560px)');
-function sbConfig() { try { return JSON.parse(localStorage.getItem(SB_CFG) || 'null'); } catch (e) { return null; } }
+const FB_BUILT_IN = (() => { try { return JSON.parse($('fbBuiltIn').textContent); } catch (e) { return null; } })();
+function fbConfig() { if (FB_BUILT_IN) return FB_BUILT_IN; try { return JSON.parse(localStorage.getItem(FB_CFG) || 'null'); } catch (e) { return null; } }
+// the block Firebase shows under Project settings → Your apps, pasted as is (JavaScript or JSON)
+function parseFbConfig(text) {
+  const get = k => (text.match(new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`)) || [])[1];
+  const c = { apiKey: get('apiKey'), authDomain: get('authDomain'), projectId: get('projectId'), appId: get('appId') };
+  if (!c.apiKey || !c.projectId) return null;
+  c.authDomain = c.authDomain || `${c.projectId}.firebaseapp.com`;
+  return c;
+}
+// the old Supabase sign-in, from before v2.0
+['itchyhandsvan.supabase', 'itchyhandsvan-auth'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
 function setCloudState(s, detail = '') {
   cloud.state = s;
   const b = $('syncBtn');
@@ -1118,23 +1135,60 @@ function setCloudState(s, detail = '') {
   b.title = detail || (s === 'saved' && cloud.user ? `Saved to the database as ${cloud.user.email}` : '');
 }
 narrow.addEventListener('change', () => { setCloudState(cloud.state, $('syncBtn').title); setView(view); });   // labels and the search hint follow the screen width
-const isNetErr = e => navigator.onLine === false || /fetch|network|load failed|timed? ?out/i.test((e && (e.message || e)) + '');
-/* What the database holds, per material id, as of the last successful sync; kept so offline edits survive a reload. */
-async function keepSynced() { if (DB.db) await DB.set('synced', [...cloud.synced]).catch(() => {}); }
-async function loadSynced() { try { const v = DB.db && await DB.get('synced'); cloud.synced = new Map(v || []); } catch (e) { cloud.synced = new Map(); } }
+const isNetErr = e => navigator.onLine === false || (e && e.code === 'unavailable') || (e && e.code === 'auth/network-request-failed') || /fetch|network|offline|load failed|timed? ?out/i.test((e && (e.message || e)) + '');
+// Firebase's errors, in plain words
+function fbMessage(e) {
+  const code = (e && e.code) || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(code)) return 'That email and password don’t match an account in this Firebase project.';
+  if (code === 'auth/invalid-email') return 'That email address doesn’t look right.';
+  if (/api-key-not-valid|invalid-api-key/.test(code)) return 'Firebase doesn’t recognise this config. Disconnect, then paste the firebaseConfig block again.';
+  if (code === 'auth/too-many-requests') return 'Too many tries. Wait a few minutes, then sign in again.';
+  if (code === 'auth/operation-not-allowed') return 'Email and password sign-in is switched off. Turn it on in Firebase → Authentication → Sign-in method.';
+  if (code === 'permission-denied') return 'The database refused this. Check the Firestore rules (see firebase-setup.md).';
+  if (code === 'resource-exhausted') return 'Today’s free Firebase allowance is used up. Changes stay on this device and save tomorrow.';
+  return (e && e.message) || String(e);
+}
+/* What the database holds, per entry id, as of the last successful sync; kept so offline edits survive a reload.
+   ("synced-fb": the Supabase one from before v2.0 doesn't apply to the new database.) */
+async function keepSynced() { if (DB.db) await DB.set('synced-fb', [...cloud.synced]).catch(() => {}); }
+async function loadSynced() { try { const v = DB.db && await DB.get('synced-fb'); cloud.synced = new Map(v || []); } catch (e) { cloud.synced = new Map(); } }
 const syncRows = () => new Map([...items.map(m => [m.id, JSON.stringify(m)]), ...recipes.map(r => [r.id, JSON.stringify(r)]), ...merch.map(p => [p.id, JSON.stringify(p)]), ...(meta ? [[meta.id, JSON.stringify(meta)]] : []), ...(brand ? [[brand.id, JSON.stringify(brand)]] : [])]);
 const pendingCount = () => {
   const now = syncRows();
   return [...now].filter(([id, j]) => cloud.synced.get(id) !== j).length + [...cloud.synced.keys()].filter(id => !now.has(id)).length;
 };
 
+/* The few things the app asks of Firebase. */
+const rowsRef = () => cloud.app.firestore().collection('users').doc(cloud.user.uid).collection('rows');
+const MAX_ROW = 1000000;   // Firestore keeps up to 1 MB per document
+const withTimeout = (p, ms = 45000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('The database timed out')), ms))]);
+async function fbList() {
+  const snap = await withTimeout(rowsRef().get());
+  return snap.docs.map(d => { try { return { id: d.id, data: JSON.parse(d.data().json) }; } catch (e) { return null; } }).filter(Boolean);
+}
+async function fbWrite(up, del, done) {   // up: [[id, json]], del: [id]; done(ids) after each batch is in
+  const ops = [...up.map(([id, j]) => ({ id, j })), ...del.map(id => ({ id }))];
+  for (let i = 0; i < ops.length;) {
+    const batch = cloud.app.firestore().batch(), part = [];
+    let bytes = 0;
+    while (i < ops.length && part.length < 200 && (!part.length || bytes + (ops[i].j || '').length < 4e6)) {   // well under Firestore's 500 writes / 10 MB per batch
+      const o = ops[i++], ref = rowsRef().doc(o.id);
+      if (o.j == null) batch.delete(ref);
+      else batch.set(ref, { json: o.j, kind: JSON.parse(o.j).kind || 'material', updated_at: firebase.firestore.FieldValue.serverTimestamp() });
+      bytes += (o.j || '').length; part.push(o);
+    }
+    await withTimeout(batch.commit());
+    done(part);
+  }
+}
+
 async function cloudInit() {
-  const cfg = sbConfig();
+  const cfg = fbConfig();
   if (!cfg) { setCloudState('off'); return; }
-  if (!window.supabase) { setCloudState('offline', 'The database library couldn’t load. Check the internet connection.'); return; }
-  cloud.client = window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'itchyhandsvan-auth' } });
-  const { data } = await cloud.client.auth.getSession();
-  cloud.user = data.session ? data.session.user : null;
+  if (!window.firebase) { setCloudState('offline', 'The database library couldn’t load. Check the internet connection.'); return; }
+  if (!cloud.app) cloud.app = firebase.initializeApp(cfg, 'library');
+  // signed in on this device before? Firebase remembers it
+  cloud.user = await new Promise(res => { const off = cloud.app.auth().onAuthStateChanged(u => { off(); res(u); }); });
   if (!cloud.user) { setCloudState('signin'); return; }
   await afterSignIn();
 }
@@ -1146,8 +1200,9 @@ async function afterSignIn() {
 }
 async function pull() {
   setCloudState('loading');
-  const { data, error } = await cloud.client.from('materials').select('id, data');
-  if (error) { setCloudState(isNetErr(error) ? 'offline' : 'error', error.message); return; }
+  let data;
+  try { data = await fbList(); }
+  catch (e) { setCloudState(isNetErr(e) ? 'offline' : 'error', fbMessage(e)); return; }
   cloud.lastPull = Date.now();
   if (!data.length) {
     cloud.synced = new Map(); keepSynced();
@@ -1198,32 +1253,28 @@ function schedulePush() {
   setCloudState('saving');
   cloud.timer = setTimeout(push, 700);
 }
+// name of an entry, for messages
+const rowName = j => { try { const x = JSON.parse(j); return x.name || x.title || (x.kind === 'brand' ? 'the Brand page' : 'an entry'); } catch (e) { return 'an entry'; } };
 async function push() {   // true once everything is in the database
   if (!cloud.user) return false;
   if (cloud.busy) { cloud.again = true; return false; }
+  if (navigator.onLine === false) { setCloudState('offline'); return false; }
   cloud.busy = true;
   let ok = false;
   try {
     const now = syncRows();
-    const up = [...now].filter(([id, j]) => cloud.synced.get(id) !== j);
+    const changed = [...now].filter(([id, j]) => cloud.synced.get(id) !== j);
+    const tooBig = changed.filter(([, j]) => new Blob([j]).size > MAX_ROW);
+    const up = changed.filter(x => !tooBig.includes(x));
     const del = [...cloud.synced.keys()].filter(id => !now.has(id));
     if (up.length || del.length) setCloudState('saving');
-    for (let i = 0; i < up.length; i += 15) {   // small batches keep each request well under the size limit
-      const chunk = up.slice(i, i + 15);
-      const { error } = await cloud.client.from('materials').upsert(chunk.map(([id, j]) => ({ id, data: JSON.parse(j), updated_at: new Date().toISOString() })));
-      if (error) throw error;
-      chunk.forEach(([id, j]) => cloud.synced.set(id, j));
-    }
-    if (del.length) {
-      const { error } = await cloud.client.from('materials').delete().in('id', del);
-      if (error) throw error;
-      del.forEach(id => cloud.synced.delete(id));
-    }
+    await fbWrite(up, del, part => part.forEach(o => o.j == null ? cloud.synced.delete(o.id) : cloud.synced.set(o.id, o.j)));
     keepSynced();
+    if (tooBig.length) throw new Error(`${tooBig.map(([, j]) => `“${rowName(j)}”`).join(', ')} ${tooBig.length === 1 ? 'is' : 'are'} over the database’s 1 MB limit per entry. Remove a photo or two, and the rest saves.`);
     setCloudState('saved');
     ok = true;
   } catch (e) {
-    setCloudState(isNetErr(e) ? 'offline' : 'error', e.message || String(e));
+    setCloudState(isNetErr(e) ? 'offline' : 'error', fbMessage(e));
   } finally {
     cloud.busy = false;
     if (cloud.again) { cloud.again = false; push(); }
@@ -1240,23 +1291,23 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- database dialog ---------- */
 function openCloud() {
-  const cfg = sbConfig();
-  const connected = !!cloud.client, signedIn = !!cloud.user;
+  const cfg = fbConfig();
+  const connected = !!cloud.app, signedIn = !!cloud.user;
   $('cloudErr').hidden = true;
   if (cloud.state === 'error' && $('syncBtn').title) cloudError(`Last save didn’t go through: ${$('syncBtn').title}`);
   $('cloudConnect').hidden = connected;
   $('cloudLogin').hidden = !connected || signedIn;
-  if (!connected) { $('sbUrl').value = cfg ? cfg.url : ''; $('sbKey').value = cfg ? cfg.key : ''; }
-  $('sbPass').value = '';
+  if (!connected) $('fbCfgIn').value = '';
+  $('fbPass').value = '';
   $('cloudGo').hidden = signedIn;
   $('cloudGo').textContent = connected ? 'Sign in' : 'Connect';
   $('cloudSignOut').hidden = !signedIn;
-  $('cloudDisconnect').hidden = !cfg;
+  $('cloudDisconnect').hidden = !cfg || !!FB_BUILT_IN;   // a build with the project built in can't be disconnected
   const empty = signedIn && cloud.synced.size === 0 && cloud.state !== 'loading';
   $('cloudUpload').hidden = !(empty && items.length);
   $('cloudIntro').textContent = !connected
-    ? 'Connect your Supabase project so the library is saved online and the same on every device. Find both values in Supabase → Project Settings → API.'
-    : !signedIn ? `Connected to ${cfg.url.replace(/^https:\/\//, '')}. Sign in with the account you created in Supabase.`
+    ? 'Connect your Firebase project so the library is saved online and the same on every device. In Firebase → Project settings → Your apps, copy the firebaseConfig block and paste it here.'
+    : !signedIn ? `Connected to ${cfg.projectId}. Sign in with the account you added in Firebase → Authentication.`
     : empty && items.length ? `Signed in as ${cloud.user.email}. Your database is empty — upload the ${items.length} materials in this browser to start.`
     : `Signed in as ${cloud.user.email}. Every change saves to the database automatically (${SYNC_LABEL[cloud.state].toLowerCase()}).`;
   if (!$('cloudDlg').open) $('cloudDlg').showModal();
@@ -1266,21 +1317,24 @@ $('syncBtn').onclick = openCloud;
 $('cloudClose').onclick = () => $('cloudDlg').close();
 $('cloudForm').onsubmit = async e => {
   e.preventDefault();
-  if (!cloud.client) {
-    const url = $('sbUrl').value.trim().replace(/\/+$/, ''), key = $('sbKey').value.trim();
-    if (!/^https:\/\/[^\s/]+$/.test(url)) return cloudError('The project URL should look like https://abcdefgh.supabase.co');
-    if (key.length < 20) return cloudError('Paste the publishable (anon public) key from Project Settings → API.');
-    if (!window.supabase) return cloudError('The database library couldn’t load. Check the internet connection and reload the page.');
-    localStorage.setItem(SB_CFG, JSON.stringify({ url, key }));
+  if (!cloud.app) {
+    const cfg = parseFbConfig($('fbCfgIn').value);
+    if (!cfg) return cloudError('That doesn’t look like a Firebase config. It needs at least apiKey and projectId: copy the whole firebaseConfig block.');
+    if (!window.firebase) return cloudError('The database library couldn’t load. Check the internet connection and reload the page.');
+    localStorage.setItem(FB_CFG, JSON.stringify(cfg));
     await cloudInit();
     return openCloud();
   }
   $('cloudGo').disabled = true;
-  const { data, error } = await cloud.client.auth.signInWithPassword({ email: $('sbEmail').value.trim(), password: $('sbPass').value });
-  $('cloudGo').disabled = false;
-  $('sbPass').value = '';
-  if (error) return cloudError(error.message === 'Invalid login credentials' ? 'That email and password don’t match an account in this Supabase project.' : error.message);
-  cloud.user = data.user;
+  try {
+    const cred = await cloud.app.auth().signInWithEmailAndPassword($('fbEmail').value.trim(), $('fbPass').value);
+    cloud.user = cred.user;
+  } catch (err) {
+    return cloudError(fbMessage(err));
+  } finally {
+    $('cloudGo').disabled = false;
+    $('fbPass').value = '';
+  }
   await afterSignIn();
   openCloud();
 };
@@ -1292,14 +1346,14 @@ $('cloudUpload').onclick = async () => {
 };
 $('cloudSignOut').onclick = async () => {
   if (pendingCount() && !confirm('Some changes haven’t reached the database yet. Sign out anyway? They stay in this browser.')) return;
-  await cloud.client.auth.signOut();
+  await cloud.app.auth().signOut();
   cloud.user = null; setCloudState('signin'); openCloud();
 };
 $('cloudDisconnect').onclick = async () => {
   if (!confirm('Disconnect this browser from the database? Your library stays here and in the database.')) return;
-  if (cloud.client && cloud.user) await cloud.client.auth.signOut().catch(() => {});
-  localStorage.removeItem(SB_CFG);
-  cloud.client = null; cloud.user = null; cloud.synced = new Map(); keepSynced();
+  if (cloud.app) { await cloud.app.auth().signOut().catch(() => {}); await cloud.app.delete().catch(() => {}); }
+  localStorage.removeItem(FB_CFG);
+  cloud.app = null; cloud.user = null; cloud.synced = new Map(); keepSynced();
   setCloudState('off'); openCloud();
 };
 
